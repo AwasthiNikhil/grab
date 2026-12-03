@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Grab</title>
+<style>
+  :root{--accent:#0f766e;--line:#e5e7eb;--mut:#6b7280}
+  *{box-sizing:border-box}
+  body{font:13px/1.4 system-ui,sans-serif;margin:0;color:#111;background:#f9fafb}
+  header{position:sticky;top:0;background:#fff;padding:10px;border-bottom:1px solid var(--line);z-index:1;display:grid;gap:8px}
+  .bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  input[type=text],input[type=number],select{border:1px solid var(--line);border-radius:6px;padding:5px 8px;font:inherit;background:#fff}
+  input[type=text]{flex:1;min-width:120px}
+  input[type=number]{width:64px}
+  button{border:1px solid var(--line);background:#fff;border-radius:6px;padding:4px 9px;font:inherit;cursor:pointer}
+  button:hover{border-color:var(--accent);color:var(--accent)}
+  #dl{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  #dl:hover{opacity:.9;color:#fff}
+  .group{display:flex;gap:4px;flex-wrap:wrap;align-items:center}
+  .label{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut);width:52px}
+  .chip{border-radius:999px;padding:2px 10px}
+  .chip small{color:var(--mut)}
+  .chip.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .chip.on small{color:#99f6e4}
+  #status{color:var(--mut)}
+  #list{padding:8px;display:grid;gap:6px}
+  .row{display:flex;gap:10px;align-items:center;padding:8px;background:#fff;border:1px solid var(--line);border-radius:8px}
+  .row:hover{border-color:#99f6e4}
+  .th{width:56px;height:56px;object-fit:contain;flex:none;border-radius:6px;border:1px solid var(--line);background:var(--bg)}
+  .info{flex:1;min-width:0}
+  .name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .meta{color:var(--mut)}
+  .url{color:#9ca3af;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
+  .acts{display:flex;gap:4px;flex:none}
+  #list.grid{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}
+  #list.grid .row{flex-direction:column;align-items:stretch}
+  #list.grid .th{width:100%;height:100px}
+  #list.grid .url{display:none}
+  #list.grid .acts{flex-wrap:wrap}
+</style>
+<header>
+  <div class="bar">
+    <button id="scan">↻ Rescan</button>
+    <button id="keys" title="Change shortcut"></button>
+    <input id="q" type="text" placeholder="Search name or URL…">
+    <select id="view"><option value="">List</option><option value="grid">Grid</option></select>
+    <select id="bg"><option value="repeating-conic-gradient(#eee 0 25%,#fff 0 50%) 0 0/10px 10px">Checker</option><option value="#fff">White</option><option value="#222">Dark</option></select>
+  </div>
+  <div class="group"><span class="label">Type</span><span class="group" id="chips"></span></div>
+  <div class="group"><span class="label">Source</span><span class="group" id="srcs"></span></div>
+  <div class="bar">
+    <select id="sort">
+      <option value="size">Size ↓</option><option value="dims">Dimensions ↓</option>
+      <option value="name">Name</option><option value="type">Type</option><option value="order">Page order</option>
+    </select>
+    Min KB <input id="minKB" type="number" min="0" value="0">
+    Min W <input id="minW" type="number" min="0" value="0">
+  </div>
+  <div class="bar">
+    <label><input type="checkbox" id="selAll"> Select all</label>
+    <span id="status">Scanning…</span>
+    <span style="flex:1"></span>
+    <button id="dl">⬇ Download</button>
+  </div>
+</header>
+<div id="list"></div>
+<script src="panel.js"></script>

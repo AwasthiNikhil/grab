@@ -1,0 +1,156 @@
+// Runs inside the page: gathers every image-like asset (URL or inline SVG), tagged by source.
+function collect() {
+  const m = new Map();
+  const add = (u, src) => {
+    if (!u) return;
+    try { u = new URL(u, location.href).href } catch { return }
+    if (u.startsWith("blob:") || m.has(u)) return;
+    m.set(u, { url: u, src });
+  };
+  document.querySelectorAll("img").forEach(i => add(i.currentSrc || i.src, "img"));
+  document.querySelectorAll("img[srcset],source[srcset]").forEach(e =>
+    e.srcset.split(",").forEach(s => add(s.trim().split(/\s+/)[0], "srcset")));
+  document.querySelectorAll("video[poster]").forEach(v => add(v.poster, "poster"));
+  document.querySelectorAll("link[rel*=icon],link[rel=mask-icon],meta[property='og:image'],meta[name='twitter:image']")
+    .forEach(e => add(e.href || e.content, "icon/meta"));
+  document.querySelectorAll("*").forEach(el => {
+    for (const x of getComputedStyle(el).backgroundImage.matchAll(/url\(["']?(.*?)["']?\)/g)) add(x[1], "css-bg");
+  });
+  performance.getEntriesByType("resource").forEach(r => {
+    if (r.initiatorType === "img" || /\.(png|jpe?g|gif|webp|avif|svg|ico)(\?|#|$)/i.test(r.name)) add(r.name, "network");
+  });
+  document.querySelectorAll("svg").forEach((s, n) => {
+    const c = s.cloneNode(true);
+    if (!c.getAttribute("xmlns")) c.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    const str = new XMLSerializer().serializeToString(c);
+    const r = s.getBoundingClientRect();
+    m.set("inline-svg-" + n, {
+      url: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(str), src: "inline-svg",
+      name: `inline-svg-${n + 1}.svg`, type: "svg", inline: true, svg: str,
+      bytes: new Blob([str]).size, w: Math.round(r.width), h: Math.round(r.height),
+    });
+  });
+  return [...m.values()];
+}
+
+const $ = id => document.getElementById(id);
+const fmt = b => b == null ? "?" : b < 1024 ? b + " B" : b < 1048576 ? (b / 1024).toFixed(1) + " KB" : (b / 1048576).toFixed(2) + " MB";
+const extOf = u => (u.split(/[?#]/)[0].match(/\.(\w{2,5})$/) || [])[1];
+const MIME = { "image/svg+xml": "svg", "image/jpeg": "jpg", "image/x-icon": "ico", "image/vnd.microsoft.icon": "ico" };
+const meta = it => [it.type, it.w ? `${it.w}×${it.h}` : null, fmt(it.bytes), it.src].filter(Boolean).join(" · ");
+let items = [], host = "assets", sel = new Set(), active = new Set(), activeSrc = new Set(), scanId = 0;
+
+function nameOf(it) {
+  if (it.name) return it.name;
+  let n = it.url.startsWith("data:") ? "inline-data-image" : decodeURIComponent(it.url.split(/[?#]/)[0].split("/").pop() || "asset");
+  if (!/\.\w{2,5}$/.test(n)) n += "." + (it.type || "img");
+  return n.replace(/[^\w.\- ]/g, "_");
+}
+
+async function probe(it) {
+  if (it.inline) return;
+  if (it.url.startsWith("data:")) { it.bytes = Math.round(it.url.length * 0.75); it.type = it.url.slice(5).split(/[;,]/)[0].split("/")[1]; return }
+  try {
+    let r = await fetch(it.url, { method: "HEAD" });
+    let len = r.headers.get("content-length");
+    if (!len) { r = await fetch(it.url); len = (await r.blob()).size } // no length header: download to measure
+    it.bytes = +len;
+    const ct = (r.headers.get("content-type") || "").split(";")[0];
+    it.type = MIME[ct] || ct.split("/")[1] || extOf(it.url);
+  } catch {}
+  it.type ||= extOf(it.url) || "?";
+}
+
+function visible() {
+  const q = $("q").value.toLowerCase(), kb = +$("minKB").value * 1024, mw = +$("minW").value;
+  const out = items.filter(i =>
+    (!active.size || active.has(i.type)) && (!activeSrc.size || activeSrc.has(i.src)) && (i.bytes || 0) >= kb && (i.w || 0) >= mw &&
+    (!q || nameOf(i).toLowerCase().includes(q) || i.url.toLowerCase().includes(q)));
+  const by = {
+    size: (a, b) => (b.bytes || 0) - (a.bytes || 0),
+    dims: (a, b) => (b.w * b.h || 0) - (a.w * a.h || 0),
+    name: (a, b) => nameOf(a).localeCompare(nameOf(b)),
+    type: (a, b) => String(a.type).localeCompare(b.type),
+  }[$("sort").value];
+  return by ? out.sort(by) : out;
+}
+
+function btn(label, fn) { const b = document.createElement("button"); b.textContent = label; b.onclick = fn; return b }
+
+function render() {
+  const shown = visible();
+  $("list").className = $("view").value;
+  $("list").style.setProperty("--bg", $("bg").value);
+  $("status").textContent = `${shown.length}/${items.length} · ${fmt(shown.reduce((s, i) => s + (i.bytes || 0), 0))} · ${shown.filter(i => sel.has(i.url)).length} selected`;
+  $("list").replaceChildren(...shown.map(it => {
+    const row = document.createElement("div");
+    row.className = "row";
+    row.innerHTML = `<input type=checkbox><img class="th"><div class="info"><div class="name"></div><div class="meta"></div><div class="url"></div></div><div class="acts"></div>`;
+    const img = row.querySelector("img"), m = row.querySelector(".meta");
+    img.src = it.url;
+    img.onload = () => { it.w ||= img.naturalWidth; it.h ||= img.naturalHeight; m.textContent = meta(it) };
+    const cb = row.querySelector("input");
+    cb.checked = sel.has(it.url);
+    cb.onchange = () => { cb.checked ? sel.add(it.url) : sel.delete(it.url); render() };
+    row.querySelector(".name").textContent = nameOf(it);
+    m.textContent = meta(it);
+    row.querySelector(".url").textContent = it.inline ? "inline <svg>" : it.url;
+    const acts = row.querySelector(".acts");
+    acts.append(btn("⬇", () => dl(it)), btn("Copy", () => navigator.clipboard.writeText(it.svg || it.url)));
+    if (!it.url.startsWith("data:")) acts.append(btn("Open", () => chrome.tabs.create({ url: it.url })));
+    return row;
+  }));
+}
+
+function dl(it, folder) {
+  chrome.downloads.download({ url: it.url, filename: (folder ? host + "/" : "") + nameOf(it), conflictAction: "uniquify" });
+}
+
+async function scan() {
+  const id = ++scanId;
+  $("status").textContent = "Scanning…";
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  let found;
+  try {
+    host = new URL(tab.url).hostname || "assets";
+    [{ result: found }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: collect });
+  } catch (e) { items = []; render(); $("status").textContent = "Can't scan this page"; return }
+  if (id !== scanId) return;
+  items = found; sel.clear(); active.clear(); activeSrc.clear();
+  render();
+  let n = 0, done = 0; // pool of 6 concurrent size lookups
+  await Promise.all(Array(6).fill().map(async () => {
+    while (n < items.length) { await probe(items[n++]); if (id === scanId && ++done % 10 === 0) $("status").textContent = `Measuring ${done}/${items.length}…` }
+  }));
+  if (id !== scanId) return;
+  const chipRow = (el, key, set) => el.replaceChildren(...[...new Set(items.map(i => i[key]))].sort().map(v => {
+    const c = document.createElement("button");
+    c.className = "chip"; c.innerHTML = `${v} <small>${items.filter(i => i[key] === v).length}</small>`;
+    c.onclick = () => { set.has(v) ? set.delete(v) : set.add(v); c.classList.toggle("on"); render() }; // none active = show all
+    return c;
+  }));
+  chipRow($("chips"), "type", active);
+  chipRow($("srcs"), "src", activeSrc);
+  render();
+}
+
+["q", "sort", "minKB", "minW", "view", "bg"].forEach(id => $(id).addEventListener("input", render));
+$("scan").onclick = scan;
+$("selAll").onchange = e => { visible().forEach(i => e.target.checked ? sel.add(i.url) : sel.delete(i.url)); render() };
+$("dl").onclick = () => {
+  const v = visible(), picked = v.filter(i => sel.has(i.url));
+  (picked.length ? picked : v).forEach(i => dl(i, true)); // nothing ticked = download everything shown
+};
+chrome.tabs.onActivated.addListener(scan);
+chrome.tabs.onUpdated.addListener((_, c, t) => { if (c.status === "complete" && t.active) scan() });
+scan();
+
+// shortcut toggle: background asks us to close; button shows/edits the key
+chrome.windows.getCurrent().then(w => {
+  const port = chrome.runtime.connect({ name: String(w.id) });
+  port.onMessage.addListener(() => window.close());
+});
+chrome.commands.getAll().then(c => {
+  $("keys").textContent = "⌨ " + (c.find(x => x.name === "toggle-panel")?.shortcut || "Set shortcut");
+});
+$("keys").onclick = () => chrome.tabs.create({ url: "chrome://extensions/shortcuts" });
