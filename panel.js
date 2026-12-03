@@ -75,6 +75,18 @@ function visible() {
   return by ? out.sort(by) : out;
 }
 
+// In-panel preview: click a row to open, Esc or Close to dismiss.
+function showPreview(it) {
+  $("pvname").textContent = nameOf(it);
+  $("pvimg").src = it.url;
+  $("pvmeta").textContent = meta(it) + (it.inline ? "" : "\n" + it.url);
+  const d = btn("⬇ Download", () => dl(it));
+  d.className = "primary";
+  $("pvacts").replaceChildren(btn("Copy", () => navigator.clipboard.writeText(it.svg || it.url)), d);
+  $("pv").hidden = false;
+}
+const closePreview = () => $("pv").hidden = true;
+
 function btn(label, fn) { const b = document.createElement("button"); b.textContent = label; b.onclick = fn; return b }
 
 function render() {
@@ -93,11 +105,11 @@ function render() {
     cb.checked = sel.has(it.url);
     cb.onchange = () => { cb.checked ? sel.add(it.url) : sel.delete(it.url); render() };
     row.querySelector(".name").textContent = nameOf(it);
+    row.onclick = e => { if (!e.target.closest("button,input")) showPreview(it) }; // whole row opens the preview
     m.textContent = meta(it);
     row.querySelector(".url").textContent = it.inline ? "inline <svg>" : it.url;
     const acts = row.querySelector(".acts");
     acts.append(btn("⬇", () => dl(it)), btn("Copy", () => navigator.clipboard.writeText(it.svg || it.url)));
-    if (!it.url.startsWith("data:")) acts.append(btn("Open", () => chrome.tabs.create({ url: it.url })));
     return row;
   }));
 }
@@ -154,3 +166,6 @@ chrome.commands.getAll().then(c => {
   $("keys").textContent = "⌨ " + (c.find(x => x.name === "toggle-panel")?.shortcut || "Set shortcut");
 });
 $("keys").onclick = () => chrome.tabs.create({ url: "chrome://extensions/shortcuts" });
+
+$("pvclose").onclick = closePreview;
+document.addEventListener("keydown", e => { if (e.key === "Escape") closePreview() });

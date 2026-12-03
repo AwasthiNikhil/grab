@@ -5,6 +5,7 @@ Chrome extension that grabs every image, SVG and icon from the current page, wit
 - Side panel UI; toggle with `Alt+Shift+G` (change at `chrome://extensions/shortcuts`)
 - Finds `<img>`/`srcset`, CSS backgrounds, inline `<svg>`, favicons, `og:image`, video posters and network-loaded images
 - Filter by type and source, search, min size/width, sort, list/grid view
+- Click any row to preview it (Esc to close), then download or copy its URL
 - Download one, selected, or all shown
 
 ## Install
