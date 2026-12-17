@@ -33,6 +33,7 @@
   #pvstage{flex:1;min-height:0;border:1px solid var(--line);border-radius:8px;background:var(--bg);display:flex;overflow:auto}
   #pvvid{margin:auto;max-width:100%;max-height:100%}
   #pvimg{margin:auto;max-width:100%;max-height:100%;object-fit:contain}
+  #pvstat{font-weight:600;white-space:pre-line}
   #pvmeta{color:var(--mut);overflow-wrap:anywhere;white-space:pre-line}
   .name{font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .meta{color:var(--mut)}
@@ -74,6 +75,7 @@
   <div id="pvhead"><span id="pvname"></span><button id="pvclose" title="Esc">✕ Close</button></div>
   <div id="pvstage"><img id="pvimg" alt=""><video id="pvvid" controls hidden></video></div>
   <div id="pvmeta"></div>
+  <div id="pvstat"></div>
   <div class="bar" id="pvacts"></div>
 </div>
 <script src="panel.js"></script>

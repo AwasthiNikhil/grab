@@ -88,20 +88,97 @@ function visible() {
 }
 
 // In-panel preview: click a row to open, Esc or Close to dismiss.
+let pvTok = 0, busy = false;
 function showPreview(it) {
+  pvTok++;
+  $("pvstat").textContent = "";
   $("pvname").textContent = nameOf(it);
   const playable = it.video && !hls(it);
   $("pvimg").hidden = it.video;
   $("pvvid").hidden = !playable;
   if (playable) $("pvvid").src = it.url; else if (!it.video) $("pvimg").src = it.url;
   $("pvmeta").textContent = meta(it) + (it.inline ? "" : "\n" + it.url) +
-    (hls(it) ? "\nStream playlist: can't be previewed or downloaded directly yet. Copy the URL for yt-dlp or ffmpeg." : "");
+    (it.type === "mpd" ? "\nDASH manifests can't be downloaded yet. Copy the URL for yt-dlp or ffmpeg." : "");
   const d = btn("⬇ Download", () => dl(it));
   d.className = "primary";
   $("pvacts").replaceChildren(btn("Copy", () => navigator.clipboard.writeText(it.svg || it.url)), ...(hls(it) ? [] : [d]));
   $("pv").hidden = false;
+  if (it.type === "m3u8") hlsPanel(it);
 }
-const closePreview = () => { $("pv").hidden = true; $("pvvid").removeAttribute("src"); $("pvvid").load() }; // stop playback
+
+// ---- HLS (.m3u8): list qualities, then stream segments straight to a file you choose ----
+const attrs = s => Object.fromEntries([...s.matchAll(/([A-Z0-9-]+)=("[^"]*"|[^,]*)/g)].map(m => [m[1], m[2].replace(/^"|"$/g, "")]));
+
+async function loadPlaylist(url) {
+  const text = await (await fetch(url)).text();
+  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean), abs = u => new URL(u, url).href;
+  if (lines.some(l => l.startsWith("#EXT-X-STREAM-INF"))) { // master playlist: one entry per quality
+    const variants = [];
+    lines.forEach((l, i) => {
+      if (!l.startsWith("#EXT-X-STREAM-INF:")) return;
+      const a = attrs(l.slice(18));
+      variants.push({ url: abs(lines[i + 1]), res: a.RESOLUTION, fps: +a["FRAME-RATE"] || 0, bw: +a.BANDWIDTH || 0 });
+    });
+    return { variants };
+  }
+  let init = null, enc = false, dur = 0, pending = 0;
+  const segs = [];
+  for (const l of lines) {
+    if (l.startsWith("#EXT-X-KEY:") && attrs(l.slice(11)).METHOD !== "NONE") enc = true;
+    else if (l.startsWith("#EXT-X-MAP:")) init = true;
+    else if (l.startsWith("#EXTINF:")) pending = parseFloat(l.slice(8));
+    else if (!l.startsWith("#")) { segs.push(abs(l)); dur += pending; pending = 0 }
+  }
+  return { segs, init, enc, dur, live: !text.includes("#EXT-X-ENDLIST") };
+}
+
+async function hlsPanel(it) {
+  const tok = pvTok, st = t => { if (tok === pvTok) $("pvstat").textContent = t };
+  st("Loading playlist…");
+  let p;
+  try { p = await loadPlaylist(it.url) } catch (e) { return st("Couldn't load playlist: " + e.message) }
+  if (tok !== pvTok) return;
+  const mkBtn = (label, url) => { const b = btn("⬇ " + label, () => saveHls(url, label.replace(/\W+/g, "_"), st)); b.className = "primary"; return b };
+  if (p.variants) {
+    st(`${p.variants.length} qualities. Pick one to download as .ts`);
+    $("pvacts").append(...p.variants.sort((a, b) => b.bw - a.bw).map(v =>
+      mkBtn(`${v.res || "?"}${v.fps ? "@" + Math.round(v.fps) : ""} · ${(v.bw / 1e6).toFixed(1)} Mbps`, v.url)));
+  } else if (p.enc || p.init) {
+    st("Encrypted or fMP4 streams aren't supported yet. Copy the URL for yt-dlp or ffmpeg.");
+  } else {
+    st(`${p.segs.length} segments · ${fmtDur(p.dur) || "?"}${p.live ? " · live (saves what's available now)" : ""}`);
+    $("pvacts").append(mkBtn("Download .ts", it.url));
+  }
+}
+
+async function saveHls(url, label, st) {
+  let handle; // must be the first await: the file picker needs the click's user activation
+  try { handle = await showSaveFilePicker({ suggestedName: `${host}-${label}.ts` }) } catch { return }
+  const ctl = new AbortController(), cancel = btn("Cancel", () => ctl.abort());
+  $("pvacts").append(cancel);
+  busy = true;
+  let w;
+  try {
+    const p = await loadPlaylist(url);
+    if (p.enc || p.init || !p.segs) throw new Error("encrypted or fMP4 stream, not supported yet");
+    w = await handle.createWritable();
+    const get = async u => { // small retry: CDN hiccups are common on long VODs
+      for (let n = 0; ; n++) try { const r = await fetch(u, { signal: ctl.signal }); if (!r.ok) throw new Error("HTTP " + r.status); return await r.arrayBuffer() }
+      catch (e) { if (n >= 2 || ctl.signal.aborted) throw e }
+    };
+    // ponytail: fetches 6 segments in parallel then writes them in order; a rolling window would be a little faster
+    for (let i = 0; i < p.segs.length; i += 6) {
+      for (const b of await Promise.all(p.segs.slice(i, i + 6).map(get))) await w.write(b);
+      st(`${Math.min(i + 6, p.segs.length)}/${p.segs.length} segments`);
+    }
+    await w.close();
+    st("Saved ✓ (plays in VLC and most players)");
+  } catch (e) {
+    await w?.abort().catch(() => {});
+    st(ctl.signal.aborted ? "Cancelled" : "Failed: " + e.message);
+  } finally { busy = false; cancel.remove() }
+}
+const closePreview = () => { if (busy) return; $("pv").hidden = true; $("pvvid").removeAttribute("src"); $("pvvid").load() }; // stop playback
 
 function btn(label, fn) { const b = document.createElement("button"); b.textContent = label; b.onclick = fn; return b }
 
