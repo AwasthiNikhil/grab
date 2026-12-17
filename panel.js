@@ -223,6 +223,30 @@ function dl(it, folder) {
   chrome.downloads.download({ url: it.url, filename: (folder ? host + "/" : "") + nameOf(it), conflictAction: "uniquify" });
 }
 
+function buildChips() {
+  const row = (el, key, set) => el.replaceChildren(...[...new Set(items.map(i => i[key]))].sort().map(v => {
+    const c = document.createElement("button");
+    c.className = "chip" + (set.has(v) ? " on" : ""); c.innerHTML = `${v} <small>${items.filter(i => i[key] === v).length}</small>`;
+    c.onclick = () => { set.has(v) ? set.delete(v) : set.add(v); c.classList.toggle("on"); render() }; // none active = show all
+    return c;
+  }));
+  row($("chips"), "type", active);
+  row($("srcs"), "src", activeSrc);
+}
+
+// Fallback: paste any media URL (e.g. an .m3u8 copied from DevTools > Network) to add it to the list.
+$("add").onkeydown = async e => {
+  if (e.key !== "Enter") return;
+  let u;
+  try { u = new URL($("add").value.trim()).href } catch { return }
+  $("add").value = "";
+  if (items.some(i => i.url === u)) return;
+  const it = { url: u, src: "manual", video: /\.(mp4|webm|mov|m4v|ogv|m3u8|mpd)(\?|#|$)/i.test(u) };
+  items.push(it);
+  await probe(it);
+  buildChips(); render();
+};
+
 async function scan() {
   const id = ++scanId;
   $("status").textContent = "Scanning…";
@@ -233,8 +257,9 @@ async function scan() {
     [{ result: found }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: collect });
   } catch (e) { items = []; render(); $("status").textContent = "Can't scan this page"; return }
   if (id !== scanId) return;
-  const k = "v" + tab.id; // video URLs the background worker saw on the wire
-  for (const u of (await chrome.storage.session.get(k))[k] || []) if (!found.some(i => i.url === u)) found.push({ url: u, src: "video", video: true });
+  const keys = ["v" + tab.id, "vo:" + new URL(tab.url).origin]; // video URLs the background worker saw on the wire
+  const seen = await chrome.storage.session.get(keys);
+  for (const u of keys.flatMap(k => seen[k] || [])) if (!found.some(i => i.url === u)) found.push({ url: u, src: "video", video: true });
   items = found; sel.clear(); active.clear(); activeSrc.clear();
   render();
   let n = 0, done = 0; // pool of 6 concurrent size lookups
@@ -242,14 +267,7 @@ async function scan() {
     while (n < items.length) { await probe(items[n++]); if (id === scanId && ++done % 10 === 0) $("status").textContent = `Measuring ${done}/${items.length}…` }
   }));
   if (id !== scanId) return;
-  const chipRow = (el, key, set) => el.replaceChildren(...[...new Set(items.map(i => i[key]))].sort().map(v => {
-    const c = document.createElement("button");
-    c.className = "chip"; c.innerHTML = `${v} <small>${items.filter(i => i[key] === v).length}</small>`;
-    c.onclick = () => { set.has(v) ? set.delete(v) : set.add(v); c.classList.toggle("on"); render() }; // none active = show all
-    return c;
-  }));
-  chipRow($("chips"), "type", active);
-  chipRow($("srcs"), "src", activeSrc);
+  buildChips();
   render();
 }
 

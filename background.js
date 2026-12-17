@@ -18,9 +18,10 @@ chrome.commands.onCommand.addListener((cmd, tab) => {
 const VIDEO = /\.(mp4|webm|mov|m4v|ogv|m3u8|mpd)(\?|#|$)/i, BLOCK = /youtube\.com|youtu\.be|googlevideo\.com/i; // not a YouTube downloader
 let queue = Promise.resolve(); // serialize read-modify-write on session storage
 chrome.webRequest.onBeforeRequest.addListener(d => {
-  if (d.tabId < 0 || !VIDEO.test(d.url) || BLOCK.test(d.url) || BLOCK.test(d.initiator || "")) return;
+  if (!VIDEO.test(d.url) || BLOCK.test(d.url) || BLOCK.test(d.initiator || "")) return;
   queue = queue.then(async () => {
-    const k = "v" + d.tabId, cur = (await chrome.storage.session.get(k))[k] || [];
+    // requests from workers have no tab: file them under the page origin instead
+    const k = d.tabId >= 0 ? "v" + d.tabId : "vo:" + (d.initiator || ""), cur = (await chrome.storage.session.get(k))[k] || [];
     if (!cur.includes(d.url)) await chrome.storage.session.set({ [k]: [...cur, d.url].slice(-50) });
   });
 }, { urls: ["<all_urls>"] });
