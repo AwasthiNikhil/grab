@@ -1,12 +1,21 @@
 // Runs inside the page: gathers every image-like asset (URL or inline SVG), tagged by source.
 function collect() {
   const m = new Map();
-  const add = (u, src) => {
+  const add = (u, src, extra) => {
     if (!u) return;
     try { u = new URL(u, location.href).href } catch { return }
     if (u.startsWith("blob:") || m.has(u)) return;
-    m.set(u, { url: u, src });
+    m.set(u, { url: u, src, ...extra });
   };
+  // Video: direct files and HLS/DASH playlists only (blob:/MSE streams are skipped). Deliberately not a YouTube downloader.
+  if (!/(^|\.)(youtube\.com|youtu\.be|googlevideo\.com)$/.test(location.hostname)) {
+    document.querySelectorAll("video").forEach(v => add(v.currentSrc || v.src, "video",
+      { video: true, w: v.videoWidth, h: v.videoHeight, dur: isFinite(v.duration) ? v.duration : undefined }));
+    document.querySelectorAll("video source[src]").forEach(s => add(s.src, "video", { video: true }));
+    performance.getEntriesByType("resource").forEach(r => {
+      if (/\.(mp4|webm|mov|m4v|ogv|m3u8|mpd)(\?|#|$)/i.test(r.name)) add(r.name, "video", { video: true });
+    });
+  }
   document.querySelectorAll("img").forEach(i => add(i.currentSrc || i.src, "img"));
   document.querySelectorAll("img[srcset],source[srcset]").forEach(e =>
     e.srcset.split(",").forEach(s => add(s.trim().split(/\s+/)[0], "srcset")));
@@ -36,8 +45,11 @@ function collect() {
 const $ = id => document.getElementById(id);
 const fmt = b => b == null ? "?" : b < 1024 ? b + " B" : b < 1048576 ? (b / 1024).toFixed(1) + " KB" : (b / 1048576).toFixed(2) + " MB";
 const extOf = u => (u.split(/[?#]/)[0].match(/\.(\w{2,5})$/) || [])[1];
-const MIME = { "image/svg+xml": "svg", "image/jpeg": "jpg", "image/x-icon": "ico", "image/vnd.microsoft.icon": "ico" };
-const meta = it => [it.type, it.w ? `${it.w}×${it.h}` : null, fmt(it.bytes), it.src].filter(Boolean).join(" · ");
+const MIME = { "image/svg+xml": "svg", "image/jpeg": "jpg", "image/x-icon": "ico", "image/vnd.microsoft.icon": "ico",
+  "application/vnd.apple.mpegurl": "m3u8", "application/x-mpegurl": "m3u8", "application/dash+xml": "mpd", "video/quicktime": "mov" };
+const fmtDur = s => s ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}` : null;
+const hls = it => it.type === "m3u8" || it.type === "mpd"; // playlists: listed and copyable, not downloadable yet
+const meta = it => [it.type, it.w ? `${it.w}×${it.h}` : null, fmtDur(it.dur), fmt(it.bytes), it.src].filter(Boolean).join(" · ");
 let items = [], host = "assets", sel = new Set(), active = new Set(), activeSrc = new Set(), scanId = 0;
 
 function nameOf(it) {
@@ -53,8 +65,8 @@ async function probe(it) {
   try {
     let r = await fetch(it.url, { method: "HEAD" });
     let len = r.headers.get("content-length");
-    if (!len) { r = await fetch(it.url); len = (await r.blob()).size } // no length header: download to measure
-    it.bytes = +len;
+    if (!len && !it.video) { r = await fetch(it.url); len = (await r.blob()).size } // no length header: download to measure (never for video)
+    if (len != null) it.bytes = +len;
     const ct = (r.headers.get("content-type") || "").split(";")[0];
     it.type = MIME[ct] || ct.split("/")[1] || extOf(it.url);
   } catch {}
@@ -78,14 +90,18 @@ function visible() {
 // In-panel preview: click a row to open, Esc or Close to dismiss.
 function showPreview(it) {
   $("pvname").textContent = nameOf(it);
-  $("pvimg").src = it.url;
-  $("pvmeta").textContent = meta(it) + (it.inline ? "" : "\n" + it.url);
+  const playable = it.video && !hls(it);
+  $("pvimg").hidden = it.video;
+  $("pvvid").hidden = !playable;
+  if (playable) $("pvvid").src = it.url; else if (!it.video) $("pvimg").src = it.url;
+  $("pvmeta").textContent = meta(it) + (it.inline ? "" : "\n" + it.url) +
+    (hls(it) ? "\nStream playlist: can't be previewed or downloaded directly yet. Copy the URL for yt-dlp or ffmpeg." : "");
   const d = btn("⬇ Download", () => dl(it));
   d.className = "primary";
-  $("pvacts").replaceChildren(btn("Copy", () => navigator.clipboard.writeText(it.svg || it.url)), d);
+  $("pvacts").replaceChildren(btn("Copy", () => navigator.clipboard.writeText(it.svg || it.url)), ...(hls(it) ? [] : [d]));
   $("pv").hidden = false;
 }
-const closePreview = () => $("pv").hidden = true;
+const closePreview = () => { $("pv").hidden = true; $("pvvid").removeAttribute("src"); $("pvvid").load() }; // stop playback
 
 function btn(label, fn) { const b = document.createElement("button"); b.textContent = label; b.onclick = fn; return b }
 
@@ -99,8 +115,18 @@ function render() {
     row.className = "row";
     row.innerHTML = `<input type=checkbox><img class="th"><div class="info"><div class="name"></div><div class="meta"></div><div class="url"></div></div><div class="acts"></div>`;
     const img = row.querySelector("img"), m = row.querySelector(".meta");
-    img.src = it.url;
-    img.onload = () => { it.w ||= img.naturalWidth; it.h ||= img.naturalHeight; m.textContent = meta(it) };
+    if (it.video && hls(it)) {
+      const th = Object.assign(document.createElement("div"), { className: "th", textContent: it.type.toUpperCase() });
+      th.style.cssText = "display:flex;align-items:center;justify-content:center;font-weight:600;color:#6b7280";
+      img.replaceWith(th);
+    } else if (it.video) {
+      const th = Object.assign(document.createElement("video"), { className: "th", muted: true, preload: "metadata", src: it.url.split("#")[0] + "#t=0.1" });
+      th.onloadedmetadata = () => { it.w ||= th.videoWidth; it.h ||= th.videoHeight; it.dur ||= th.duration; m.textContent = meta(it) };
+      img.replaceWith(th);
+    } else {
+      img.src = it.url;
+      img.onload = () => { it.w ||= img.naturalWidth; it.h ||= img.naturalHeight; m.textContent = meta(it) };
+    }
     const cb = row.querySelector("input");
     cb.checked = sel.has(it.url);
     cb.onchange = () => { cb.checked ? sel.add(it.url) : sel.delete(it.url); render() };
@@ -109,12 +135,14 @@ function render() {
     m.textContent = meta(it);
     row.querySelector(".url").textContent = it.inline ? "inline <svg>" : it.url;
     const acts = row.querySelector(".acts");
-    acts.append(btn("⬇", () => dl(it)), btn("Copy", () => navigator.clipboard.writeText(it.svg || it.url)));
+    if (!hls(it)) acts.append(btn("⬇", () => dl(it)));
+    acts.append(btn("Copy", () => navigator.clipboard.writeText(it.svg || it.url)));
     return row;
   }));
 }
 
 function dl(it, folder) {
+  if (hls(it)) return;
   chrome.downloads.download({ url: it.url, filename: (folder ? host + "/" : "") + nameOf(it), conflictAction: "uniquify" });
 }
 
