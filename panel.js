@@ -49,8 +49,8 @@ const MIME = { "image/svg+xml": "svg", "image/jpeg": "jpg", "image/x-icon": "ico
   "application/vnd.apple.mpegurl": "m3u8", "application/x-mpegurl": "m3u8", "application/dash+xml": "mpd", "video/quicktime": "mov" };
 const fmtDur = s => s ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}` : null;
 const hls = it => it.type === "m3u8" || it.type === "mpd"; // playlists: listed and copyable, not downloadable yet
-const meta = it => [it.type, it.w ? `${it.w}×${it.h}` : null, fmtDur(it.dur), fmt(it.bytes), it.src].filter(Boolean).join(" · ");
-let items = [], host = "assets", sel = new Set(), active = new Set(), activeSrc = new Set(), scanId = 0;
+const meta = it => [it.type, it.w ? `${it.w}×${it.h}` : null, fmtDur(it.dur), hls(it) ? null : fmt(it.bytes), it.src].filter(Boolean).join(" · ");
+let items = [], host = "assets", pageTitle = "", sel = new Set(), active = new Set(), activeSrc = new Set(), scanId = 0;
 
 function nameOf(it) {
   if (it.name) return it.name;
@@ -138,7 +138,7 @@ async function hlsPanel(it) {
   let p;
   try { p = await loadPlaylist(it.url) } catch (e) { return st("Couldn't load playlist: " + e.message) }
   if (tok !== pvTok) return;
-  const mkBtn = (label, url) => { const b = btn("⬇ " + label, () => saveHls(url, label.replace(/\W+/g, "_"), st)); b.className = "primary"; return b };
+  const mkBtn = (label, url, file = label.replace(/\W+/g, "_")) => { const b = btn("⬇ " + label, () => saveHls(url, file, st)); b.className = "primary"; return b };
   if (p.variants) {
     st(`${p.variants.length} qualities. Pick one to download as .ts`);
     $("pvacts").append(...p.variants.sort((a, b) => b.bw - a.bw).map(v =>
@@ -147,13 +147,13 @@ async function hlsPanel(it) {
     st("Encrypted or fMP4 streams aren't supported yet. Copy the URL for yt-dlp or ffmpeg.");
   } else {
     st(`${p.segs.length} segments · ${fmtDur(p.dur) || "?"}${p.live ? " · live (saves what's available now)" : ""}`);
-    $("pvacts").append(mkBtn("Download .ts", it.url));
+    $("pvacts").append(mkBtn("Download .ts", it.url, ""));
   }
 }
 
 async function saveHls(url, label, st) {
   let handle; // must be the first await: the file picker needs the click's user activation
-  try { handle = await showSaveFilePicker({ suggestedName: `${host}-${label}.ts` }) } catch { return }
+  try { handle = await showSaveFilePicker({ suggestedName: `${[pageTitle || host, label].filter(Boolean).join("-")}.ts` }) } catch { return }
   const ctl = new AbortController(), cancel = btn("Cancel", () => ctl.abort());
   $("pvacts").append(cancel);
   busy = true;
@@ -182,7 +182,23 @@ const closePreview = () => { if (busy) return; $("pv").hidden = true; $("pvvid")
 
 function btn(label, fn) { const b = document.createElement("button"); b.textContent = label; b.onclick = fn; return b }
 
+function renderVideos() {
+  const vids = items.filter(i => i.video).slice(0, 4);
+  $("vbar").replaceChildren(...vids.map(it => {
+    const row = document.createElement("div");
+    row.className = "vrow";
+    row.innerHTML = `<span>▶</span><div class="info"><div class="name"></div><div class="meta"></div></div>`;
+    row.querySelector(".name").textContent = pageTitle || nameOf(it);
+    row.querySelector(".meta").textContent = meta(it);
+    const b = btn(hls(it) && it.type === "mpd" ? "Copy URL" : "⬇ Download", () => it.type === "mpd" ? navigator.clipboard.writeText(it.url) : showPreview(it));
+    b.className = "primary";
+    row.append(b);
+    return row;
+  }));
+}
+
 function render() {
+  renderVideos();
   const shown = visible();
   $("list").className = $("view").value;
   $("list").style.setProperty("--bg", $("bg").value);
@@ -254,6 +270,7 @@ async function scan() {
   let found;
   try {
     host = new URL(tab.url).hostname || "assets";
+    pageTitle = (tab.title || "").replace(/[^\w .\-]+/g, " ").trim().slice(0, 60);
     [{ result: found }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: collect });
   } catch (e) { items = []; render(); $("status").textContent = "Can't scan this page"; return }
   if (id !== scanId) return;
