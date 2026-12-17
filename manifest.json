@@ -7,7 +7,9 @@
     "scripting",
     "downloads",
     "sidePanel",
-    "tabs"
+    "tabs",
+    "webRequest",
+    "storage"
   ],
   "host_permissions": [
     "<all_urls>"

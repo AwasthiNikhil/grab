@@ -233,6 +233,8 @@ async function scan() {
     [{ result: found }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: collect });
   } catch (e) { items = []; render(); $("status").textContent = "Can't scan this page"; return }
   if (id !== scanId) return;
+  const k = "v" + tab.id; // video URLs the background worker saw on the wire
+  for (const u of (await chrome.storage.session.get(k))[k] || []) if (!found.some(i => i.url === u)) found.push({ url: u, src: "video", video: true });
   items = found; sel.clear(); active.clear(); activeSrc.clear();
   render();
   let n = 0, done = 0; // pool of 6 concurrent size lookups
